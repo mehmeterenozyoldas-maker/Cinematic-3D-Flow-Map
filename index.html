@@ -1,0 +1,726 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cinematic 3D Flow Map</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap');
+
+        body { 
+            margin: 0; 
+            overflow: hidden; 
+            background-color: #e0f2f7; 
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            color: #1a1a1a;
+            -webkit-font-smoothing: antialiased;
+        }
+        #canvas-container { width: 100vw; height: 100vh; display: block; }
+        
+        #ui-layer { 
+            position: absolute; 
+            top: 0; left: 0; 
+            width: 100%; height: 100%; 
+            pointer-events: none; 
+            padding: 40px; 
+            box-sizing: border-box; 
+            display: flex; 
+            flex-direction: column; 
+            justify-content: space-between; 
+        }
+
+        /* Minimal Header */
+        header {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+        }
+
+        h1 { 
+            margin: 0; 
+            font-weight: 600; 
+            font-size: 24px; 
+            color: #111;
+            letter-spacing: -0.5px;
+        }
+        
+        .subtitle {
+            margin-top: 4px;
+            font-size: 13px;
+            color: #666;
+            font-weight: 400;
+        }
+
+        .meta-tag {
+            font-size: 11px;
+            font-weight: 500;
+            color: #111;
+            background: rgba(255,255,255,0.6);
+            padding: 6px 12px;
+            border-radius: 20px;
+            backdrop-filter: blur(8px);
+        }
+
+        /* Modern Glass Tooltip */
+        #tooltip { 
+            position: absolute; 
+            background: rgba(255, 255, 255, 0.85); 
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            padding: 20px; 
+            color: #000; 
+            border-radius: 16px;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.3s cubic-bezier(0.2, 0.8, 0.2, 1), transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+            transform: translateY(10px) scale(0.95);
+            font-size: 13px;
+            box-shadow: 
+                0 4px 6px -1px rgba(0, 0, 0, 0.05), 
+                0 10px 15px -3px rgba(0, 0, 0, 0.05),
+                0 0 0 1px rgba(255,255,255,0.5) inset;
+            z-index: 10;
+            min-width: 180px;
+        }
+        
+        #tooltip.visible { 
+            opacity: 1; 
+            transform: translateY(0) scale(1); 
+        }
+
+        .tt-header {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 12px;
+            padding-bottom: 12px;
+            border-bottom: 1px solid rgba(0,0,0,0.06);
+        }
+
+        .tt-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background-color: #3b82f6;
+        }
+
+        .tt-name { 
+            font-weight: 600; 
+            font-size: 14px; 
+            color: #111; 
+        }
+
+        .tt-row { 
+            display: flex; 
+            justify-content: space-between; 
+            margin-top: 6px; 
+            color: #666; 
+            font-weight: 400;
+        }
+
+        .tt-val { 
+            color: #111; 
+            font-weight: 500; 
+            font-feature-settings: "tnum";
+        }
+
+        /* Footer */
+        .footer {
+            font-size: 11px;
+            color: #888;
+            display: flex;
+            gap: 20px;
+        }
+    </style>
+    <!-- Import Map for CDN usage -->
+    <script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/",
+    "react/": "https://aistudiocdn.com/react@^19.2.0/",
+    "react": "https://aistudiocdn.com/react@^19.2.0",
+    "@react-three/drei": "https://aistudiocdn.com/@react-three/drei@^10.7.7",
+    "@react-three/fiber": "https://aistudiocdn.com/@react-three/fiber@^9.4.0",
+    "@react-three/postprocessing": "https://aistudiocdn.com/@react-three/postprocessing@^3.0.4"
+  }
+}
+</script>
+<link rel="stylesheet" href="/index.css">
+</head>
+<body>
+    <div id="canvas-container"></div>
+    <div id="tooltip"></div>
+    <div id="ui-layer">
+        <header>
+            <div>
+                <h1>TerraFlow</h1>
+                <div class="subtitle">Procedural Topology Visualization</div>
+            </div>
+            <div class="meta-tag">Live Region A-7</div>
+        </header>
+        
+        <div class="footer">
+            <span>Scroll to zoom</span>
+            <span>Drag to rotate</span>
+            <span>Hover nodes to inspect</span>
+        </div>
+    </div>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+        import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+        import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+        import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
+        import { Lensflare, LensflareElement } from 'three/addons/objects/Lensflare.js';
+
+        // --- Config ---
+        const CONFIG = {
+            terrainSize: 100,
+            terrainRes: 512, // Increased resolution for high detail
+            towerCount: 80,
+            arcCount: 25,
+            colors: {
+                bg: 0xddeeff,        // Bright sky blue
+                fog: 0xddeeff,       // Match bg
+                lightSun: 0xffffee,  // Bright warm white
+                lightFill: 0xaaccff, // Cool blue fill
+                groundLow: new THREE.Color(0x668866),  // Lighter grass
+                groundHigh: new THREE.Color(0x99bb99), // Lighter slopes
+                groundPeak: new THREE.Color(0xddeedd), // Snow/Pale peaks
+                tower: 0xaabbcc,     // Light grey structures
+                towerHub: 0x0066ff,  // Deep blue hub
+                arc: new THREE.Color(0xff3300), // High contrast red/orange
+                particles: 0x000000  // Dark particles for contrast
+            }
+        };
+
+        // --- Globals ---
+        let scene, camera, renderer, composer, controls;
+        let clock = new THREE.Clock();
+        let mouse = new THREE.Vector2(-1, -1);
+        let raycaster = new THREE.Raycaster();
+        let towersMesh;
+        let cloudMesh;
+        let towerData = [];
+        let arcsUniforms = [];
+        const tooltip = document.getElementById('tooltip');
+
+        // --- Noise Functions ---
+        function noise(x, z) {
+            const sin = Math.sin(x * 12.9898 + z * 78.233);
+            return (sin * 43758.5453123) % 1;
+        }
+        function smoothNoise(x, z) {
+            const iX = Math.floor(x);
+            const iZ = Math.floor(z);
+            const fX = x - iX;
+            const fZ = z - iZ;
+            
+            const a = noise(iX, iZ);
+            const b = noise(iX + 1, iZ);
+            const c = noise(iX, iZ + 1);
+            const d = noise(iX + 1, iZ + 1);
+            
+            const uX = fX * fX * (3.0 - 2.0 * fX);
+            const uZ = fZ * fZ * (3.0 - 2.0 * fZ);
+            
+            return a * (1.0 - uX) + b * uX + (c - a) * uZ * (1.0 - uX) + (d - b) * uX * uZ;
+        }
+        function fbm(x, z) {
+            let v = 0.0;
+            let a = 0.5;
+            let shift = 100.0;
+            // 7 Octaves for detailed fractal structure
+            for (let i = 0; i < 7; ++i) {
+                v += a * smoothNoise(x, z);
+                x = x * 2.0 + shift;
+                z = z * 2.0 + shift;
+                a *= 0.5;
+            }
+            return v;
+        }
+
+        function getElevation(x, z) {
+            // Map coordinates to noise space
+            // Finer scale for base details
+            const nx = x * 0.08;
+            const nz = z * 0.08;
+            
+            // Base FBM
+            let h = fbm(nx, nz);
+            
+            // Normalize roughly to 0..1 range from typical FBM -1..1 output
+            h = h * 0.5 + 0.5;
+            
+            // Island mask
+            const dist = Math.sqrt(x*x + z*z) / (CONFIG.terrainSize * 0.55);
+            const mask = Math.max(0, 1.0 - Math.pow(dist, 2.5));
+            
+            // Sharpen mountains with power curve
+            h = Math.pow(h, 2.5); 
+            
+            return h * 22.0 * mask; // Higher peaks
+        }
+
+        // --- Texture Gen for Lensflare ---
+        function createFlareTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 128;
+            canvas.height = 128;
+            const ctx = canvas.getContext('2d');
+            
+            // Soft radial glow
+            const gradient = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+            gradient.addColorStop(0, 'rgba(255, 255, 255, 1)');
+            gradient.addColorStop(0.2, 'rgba(255, 255, 240, 0.5)'); // Whitish
+            gradient.addColorStop(0.5, 'rgba(255, 255, 255, 0.1)');
+            gradient.addColorStop(1, 'rgba(255, 255, 255, 0)');
+            
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, 128, 128);
+            
+            const texture = new THREE.CanvasTexture(canvas);
+            return texture;
+        }
+
+        // --- Texture Gen for Clouds ---
+        function createCloudTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+            
+            // Clear
+            ctx.fillStyle = 'rgba(0,0,0,0)';
+            ctx.fillRect(0, 0, 512, 512);
+
+            // Draw puffy random white circles
+            for (let i = 0; i < 80; i++) {
+                const x = Math.random() * 512;
+                const y = Math.random() * 512;
+                const r = Math.random() * 80 + 40;
+                
+                const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+                g.addColorStop(0, 'rgba(255,255,255, 0.12)'); // Low opacity
+                g.addColorStop(1, 'rgba(255,255,255, 0)');
+                
+                ctx.fillStyle = g;
+                ctx.beginPath();
+                ctx.arc(x, y, r, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.repeat.set(2, 2);
+            return tex;
+        }
+
+        // --- Init ---
+        function init() {
+            // Scene
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(CONFIG.colors.bg);
+            scene.fog = new THREE.FogExp2(CONFIG.colors.fog, 0.015);
+
+            // Camera
+            camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 200);
+            camera.position.set(30, 20, 40);
+
+            // Renderer
+            renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+            // Controls
+            controls = new OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+            controls.maxPolarAngle = Math.PI / 2 - 0.1; // Prevent going below ground
+            controls.minDistance = 10;
+            controls.maxDistance = 80;
+            controls.autoRotate = true;
+            controls.autoRotateSpeed = 0.5;
+            controls.target.set(0, 2, 0);
+
+            // Lights
+            const ambient = new THREE.AmbientLight(CONFIG.colors.lightFill, 0.8); // Increased ambient
+            scene.add(ambient);
+
+            const sun = new THREE.DirectionalLight(CONFIG.colors.lightSun, 2.5); // Stronger sun
+            sun.position.set(50, 40, 30); // Higher sun position
+            sun.castShadow = true;
+            sun.shadow.mapSize.width = 2048;
+            sun.shadow.mapSize.height = 2048;
+            sun.shadow.camera.near = 0.5;
+            sun.shadow.camera.far = 150;
+            sun.shadow.camera.left = -50;
+            sun.shadow.camera.right = 50;
+            sun.shadow.camera.top = 50;
+            sun.shadow.camera.bottom = -50;
+            sun.shadow.bias = -0.0001;
+            scene.add(sun);
+
+            // Lensflare
+            const flareTexture = createFlareTexture();
+            const lensflare = new Lensflare();
+            // Main sun glow (White/Yellow)
+            lensflare.addElement(new LensflareElement(flareTexture, 700, 0, new THREE.Color(0xffffee)));
+            // Artifacts
+            lensflare.addElement(new LensflareElement(flareTexture, 60, 0.6, new THREE.Color(0xffffff)));
+            lensflare.addElement(new LensflareElement(flareTexture, 70, 0.7, new THREE.Color(0xffffee)));
+            lensflare.addElement(new LensflareElement(flareTexture, 120, 0.9, new THREE.Color(0xaaccff))); // Blue tint
+            lensflare.addElement(new LensflareElement(flareTexture, 70, 1.0, new THREE.Color(0xffffff)));
+            sun.add(lensflare);
+
+            const fill = new THREE.DirectionalLight(0xaaccff, 0.6); // Brighter fill
+            fill.position.set(-20, 10, -20);
+            scene.add(fill);
+
+            // Objects
+            createTerrain();
+            createTowers();
+            createArcs();
+            createParticles();
+            createClouds();
+
+            // Post Processing
+            setupPostProcessing();
+
+            // Events
+            window.addEventListener('resize', onResize);
+            window.addEventListener('mousemove', onMouseMove);
+            
+            // Loop
+            renderer.setAnimationLoop(render);
+        }
+
+        function createTerrain() {
+            const geo = new THREE.PlaneGeometry(CONFIG.terrainSize, CONFIG.terrainSize, CONFIG.terrainRes, CONFIG.terrainRes);
+            geo.rotateX(-Math.PI / 2);
+
+            const pos = geo.attributes.position;
+            const colors = [];
+            const count = pos.count;
+
+            for(let i = 0; i < count; i++) {
+                const x = pos.getX(i);
+                const z = pos.getZ(i);
+                const y = getElevation(x, z);
+                pos.setY(i, y);
+
+                // Vertex Color Mapping
+                // Adjust for new height max ~22
+                const nH = y / 22.0; 
+                const c = new THREE.Color().copy(CONFIG.colors.groundLow);
+                
+                // Gradient mapping
+                c.lerp(CONFIG.colors.groundHigh, THREE.MathUtils.smoothstep(nH, 0.1, 0.4));
+                c.lerp(CONFIG.colors.groundPeak, THREE.MathUtils.smoothstep(nH, 0.4, 0.9));
+                
+                // Add subtle color noise
+                const n = (noise(x * 0.5, z * 0.5) + 1) * 0.5;
+                c.lerp(new THREE.Color(0xffffff), n * 0.1); 
+
+                colors.push(c.r, c.g, c.b);
+            }
+
+            geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+            geo.computeVertexNormals();
+
+            const mat = new THREE.MeshStandardMaterial({
+                vertexColors: true,
+                roughness: 0.8,
+                metalness: 0.1,
+                flatShading: false
+            });
+
+            const mesh = new THREE.Mesh(geo, mat);
+            mesh.receiveShadow = true;
+            mesh.castShadow = true; // Terrain shadows itself
+            scene.add(mesh);
+
+            // Water Plane
+            const waterGeo = new THREE.PlaneGeometry(1000, 1000);
+            waterGeo.rotateX(-Math.PI / 2);
+            // Light blue water
+            const waterMat = new THREE.MeshStandardMaterial({ color: 0x99ccff, roughness: 0.1, metalness: 0.1, transparent: true, opacity: 0.8 });
+            const water = new THREE.Mesh(waterGeo, waterMat);
+            water.position.y = 0.5;
+            water.receiveShadow = true;
+            scene.add(water);
+        }
+
+        function createTowers() {
+            const geo = new THREE.BoxGeometry(0.8, 1, 0.8);
+            // Move pivot to bottom
+            geo.translate(0, 0.5, 0); 
+            
+            const mat = new THREE.MeshStandardMaterial({
+                color: CONFIG.colors.tower,
+                emissive: 0x000000, // No base emissive in day
+                roughness: 0.2,
+                metalness: 0.8
+            });
+
+            towersMesh = new THREE.InstancedMesh(geo, mat, CONFIG.towerCount);
+            towersMesh.castShadow = true;
+            towersMesh.receiveShadow = true;
+
+            const dummy = new THREE.Object3D();
+            const color = new THREE.Color();
+
+            // Create 1 Hub + N Nodes
+            for(let i = 0; i < CONFIG.towerCount; i++) {
+                const isHub = i === 0;
+                let x, z, y;
+                let attempts = 0;
+                
+                // Find valid land spot
+                do {
+                    x = (Math.random() - 0.5) * CONFIG.terrainSize * 0.7;
+                    z = (Math.random() - 0.5) * CONFIG.terrainSize * 0.7;
+                    y = getElevation(x, z);
+                    attempts++;
+                } while(y < 1.0 && attempts < 20);
+
+                const h = isHub ? 6 + Math.random() * 2 : 1 + Math.random() * 3;
+                
+                dummy.position.set(x, y, z);
+                dummy.scale.set(isHub ? 2 : 1, h, isHub ? 2 : 1);
+                dummy.updateMatrix();
+                towersMesh.setMatrixAt(i, dummy.matrix);
+
+                // Color
+                if(isHub) {
+                    towersMesh.setColorAt(i, new THREE.Color(CONFIG.colors.towerHub));
+                } else {
+                    // Slight variation
+                    const c = new THREE.Color(CONFIG.colors.tower);
+                    c.offsetHSL(0, 0, (Math.random() - 0.5) * 0.1);
+                    towersMesh.setColorAt(i, c);
+                }
+
+                // Save data for interaction/arcs
+                towerData.push({
+                    id: i,
+                    position: new THREE.Vector3(x, y + h, z), // Top of tower
+                    basePos: new THREE.Vector3(x, y, z),
+                    height: h,
+                    isHub: isHub,
+                    name: isHub ? "Primary Hub" : `Node ${100 + i}`,
+                    value: Math.floor(Math.random() * 10000)
+                });
+            }
+
+            scene.add(towersMesh);
+        }
+
+        function createArcs() {
+            const hub = towerData[0];
+            const arcMat = new THREE.ShaderMaterial({
+                uniforms: {
+                    uTime: { value: 0 },
+                    uColor: { value: CONFIG.colors.arc }
+                },
+                vertexShader: `
+                    varying vec2 vUv;
+                    void main() {
+                        vUv = uv;
+                        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                    }
+                `,
+                fragmentShader: `
+                    uniform float uTime;
+                    uniform vec3 uColor;
+                    varying vec2 vUv;
+                    void main() {
+                        // Pulse effect along the curve (using UV.x)
+                        float dash = sin(vUv.x * 40.0 - uTime * 4.0); 
+                        float opacity = smoothstep(0.0, 0.1, dash) - smoothstep(0.9, 1.0, dash);
+                        
+                        // Main flow packet moving along
+                        float flow = mod(vUv.x - uTime * 0.5, 1.0);
+                        flow = smoothstep(0.0, 0.2, flow) * (1.0 - smoothstep(0.2, 0.6, flow));
+                        
+                        // Brighter mix for day
+                        vec3 finalColor = uColor * (0.8 + flow * 5.0);
+                        // Force alpha higher for visibility against light bg
+                        gl_FragColor = vec4(finalColor, 0.5 + flow * 0.5);
+                    }
+                `,
+                transparent: true,
+                blending: THREE.NormalBlending, // Normal blending often better in day than Additive
+                depthWrite: false,
+                side: THREE.DoubleSide
+            });
+            arcsUniforms.push(arcMat.uniforms);
+
+            // Connect Hub to random nodes
+            const targets = towerData.slice(1).sort(() => 0.5 - Math.random()).slice(0, CONFIG.arcCount);
+
+            targets.forEach(target => {
+                const start = hub.position.clone();
+                const end = target.position.clone();
+                const dist = start.distanceTo(end);
+                
+                // Control points
+                const mid = start.clone().lerp(end, 0.5);
+                mid.y += dist * 0.4; // Arc height
+
+                const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
+                const geometry = new THREE.TubeGeometry(curve, 32, 0.15, 8, false); // Slightly thicker
+                const mesh = new THREE.Mesh(geometry, arcMat);
+                scene.add(mesh);
+            });
+        }
+
+        function createParticles() {
+            const count = 1500;
+            const pos = new Float32Array(count * 3);
+            for(let i=0; i<count; i++) {
+                const x = (Math.random() - 0.5) * CONFIG.terrainSize;
+                const z = (Math.random() - 0.5) * CONFIG.terrainSize;
+                const y = getElevation(x, z) + 0.2 + Math.random() * 0.5;
+                pos[i*3] = x;
+                pos[i*3+1] = y;
+                pos[i*3+2] = z;
+            }
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+            
+            // Darker particles to show up against bright ground
+            const mat = new THREE.PointsMaterial({
+                color: 0x334455,
+                size: 0.15,
+                transparent: true,
+                opacity: 0.6
+            });
+            const pts = new THREE.Points(geo, mat);
+            scene.add(pts);
+        }
+
+        function createClouds() {
+            const tex = createCloudTexture();
+            const geo = new THREE.PlaneGeometry(300, 300);
+            geo.rotateX(-Math.PI / 2);
+            
+            const mat = new THREE.MeshStandardMaterial({
+                map: tex,
+                transparent: true,
+                opacity: 0.6,
+                depthWrite: false,
+                color: 0xffffff,
+                side: THREE.DoubleSide
+            });
+            
+            cloudMesh = new THREE.Mesh(geo, mat);
+            cloudMesh.position.y = 45; // High up
+            scene.add(cloudMesh);
+        }
+
+        function setupPostProcessing() {
+            composer = new EffectComposer(renderer);
+            
+            const renderPass = new RenderPass(scene, camera);
+            composer.addPass(renderPass);
+
+            // High threshold so only very bright things (arcs, sun) glow
+            const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.5, 0.4, 0.85);
+            bloomPass.threshold = 0.85; // CRITICAL: Higher threshold for day mode
+            bloomPass.strength = 0.8;
+            bloomPass.radius = 0.4;
+            composer.addPass(bloomPass);
+
+            // Bokeh DOF
+            const bokehPass = new BokehPass(scene, camera, {
+                focus: 30.0,
+                aperture: 0.00005, // Lower aperture for sharper day view
+                maxblur: 0.004,
+                width: window.innerWidth, 
+                height: window.innerHeight
+            });
+            composer.addPass(bokehPass);
+        }
+
+        function onResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            composer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function onMouseMove(event) {
+            mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+
+            // Simple raycast for towers
+            raycaster.setFromCamera(mouse, camera);
+            const intersects = raycaster.intersectObject(towersMesh);
+
+            if(intersects.length > 0) {
+                const instanceId = intersects[0].instanceId;
+                const data = towerData[instanceId];
+                if(data) {
+                    showTooltip(event.clientX, event.clientY, data);
+                    document.body.style.cursor = 'pointer';
+                    controls.autoRotate = false; // Pause rotation on interact
+                    return;
+                }
+            }
+            
+            hideTooltip();
+            document.body.style.cursor = 'default';
+            controls.autoRotate = true;
+        }
+
+        function showTooltip(x, y, data) {
+            tooltip.innerHTML = `
+                <div class="tt-header">
+                    <div class="tt-dot" style="background-color: ${data.isHub ? '#0066ff' : '#666'}"></div>
+                    <div class="tt-name">${data.name}</div>
+                </div>
+                <div class="tt-row"><span>Altitude</span><span class="tt-val">${data.height.toFixed(1)}m</span></div>
+                <div class="tt-row"><span>Throughput</span><span class="tt-val">${data.value} TB/s</span></div>
+            `;
+            // Keep tooltip on screen
+            const tX = x + 15;
+            const tY = y - 15;
+            tooltip.style.left = tX + 'px';
+            tooltip.style.top = tY + 'px';
+            tooltip.classList.add('visible');
+        }
+
+        function hideTooltip() {
+            tooltip.classList.remove('visible');
+        }
+
+        function render() {
+            const time = clock.getElapsedTime();
+            
+            // Update Uniforms
+            arcsUniforms.forEach(u => u.uTime.value = time);
+
+            // Animate Clouds
+            if (cloudMesh) {
+                cloudMesh.material.map.offset.x = time * 0.005;
+                cloudMesh.material.map.offset.y = time * 0.002;
+            }
+
+            controls.update();
+            composer.render();
+        }
+
+        // Start
+        init();
+    </script>
+<script type="module" src="/index.tsx"></script>
+</body>
+</html>

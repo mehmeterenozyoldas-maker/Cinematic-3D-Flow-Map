@@ -1,0 +1,8 @@
+{
+  "name": "Cinematic 3D Flow Map",
+  "description": "A high-performance, cinematic data visualization of a procedural terrain with flow arcs, volumetric lighting, and interactive data points.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
